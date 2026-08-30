@@ -171,10 +171,28 @@ Column density
 ^^^^^^^^^^^^^^
 Option ``-cd`` generates a fits file ``column_density.fits.gz`` with the column density in each cells, in 4 directions: to the star, to z = + infinity, to z = - infinity, and to r = sqrt(x2 + y2) = infinity.
 
-tau=1 surface
-^^^^^^^^^^^^^
+.. _tau-surface-output:
 
-Generates a fits file ``tau=1_surface.fits.gz`` giving for each pixel the coordinates x,y,z of the tau=1 surface.
+Optical-depth threshold surfaces
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The option ``-tau_surface <tau>`` generates
+``tau=<tau>_surface.fits.gz``. For a molecular line, this existing product
+contains the observer-facing Cartesian position where the maximum cumulative
+optical depth over all velocity channels first reaches the requested value.
+The opacity is the molecular-line opacity plus dust absorption. The three
+coordinate planes are x, y, and z in the disk frame, in au. The alias
+``-tau=1_surface`` selects a threshold of 1.
+
+Molecular-line calculations additionally generate
+``tau=<tau>_surface_velocity.fits.gz``. This file retains the first upward
+threshold crossing independently in every velocity channel for the first
+requested molecular transition. Its FITS axes are ``(x, y, velocity,
+inclination, azimuth, coordinate)``, where the final axis contains disk-frame
+x, y, and z in au. The spatial and velocity WCS match ``lines.fits.gz``.
+Channels that do not reach the requested optical depth are stored as IEEE NaN
+values; zero remains a valid coordinate. This is a geometric optical-depth
+surface, not a contribution-weighted emission height.
 
 Tracking origin of packets
 ^^^^^^^^^^^^^^^^^^^^^^^^^^

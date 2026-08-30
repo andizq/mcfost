@@ -729,6 +729,104 @@ end subroutine physical_length_mol
 
 !********************************************************************
 
+subroutine physical_length_mol_velocity(imol,iTrans,icell_in,x,y,z,u,v,w,ispeed,tab_speed, &
+     tau_threshold,x_surface,y_surface,z_surface,surface_found)
+  ! Compute the first observer-facing tau-threshold position independently
+  ! for every molecular velocity channel.
+
+  implicit none
+
+  integer, intent(in) :: imol, iTrans, icell_in
+  real(kind=dp), intent(in) :: x, y, z, u, v, w
+  integer, dimension(2), intent(in) :: ispeed
+  real(kind=dp), dimension(ispeed(1):ispeed(2)), intent(in) :: tab_speed
+  real, intent(in) :: tau_threshold
+  real(kind=dp), dimension(ispeed(1):ispeed(2)), intent(out) :: x_surface, y_surface, z_surface
+  logical, dimension(ispeed(1):ispeed(2)), intent(out) :: surface_found
+
+  real(kind=dp) :: x0, y0, z0, x1, y1, z1, l, l_contrib, l_void_before
+  real(kind=dp) :: fraction, distance_to_surface, facteur_tau, target_tau
+  real(kind=dp), dimension(ispeed(1):ispeed(2)) :: P, tau_mol, tau_previous, dtau_mol, opacity
+  integer :: next_cell, previous_cell, iv
+  integer, target :: icell
+  logical :: lcell_not_empty
+  logical, parameter :: lsubtract_avg = .false.
+  integer, pointer :: p_icell
+
+  x1 = x
+  y1 = y
+  z1 = z
+  next_cell = icell_in
+  target_tau = real(tau_threshold,kind=dp)
+
+  tau_mol = 0.0_dp
+  x_surface = 0.0_dp
+  y_surface = 0.0_dp
+  z_surface = 0.0_dp
+  surface_found = .false.
+
+  if (target_tau <= 0.0_dp) then
+     x_surface = x
+     y_surface = y
+     z_surface = z
+     surface_found = .true.
+     return
+  endif
+
+  if (lvariable_dust) then
+     p_icell => icell
+  else
+     p_icell => icell1
+  endif
+
+  ! Traverse the ray from the observer-facing grid boundary. Each velocity
+  ! stops independently at its first upward crossing of the requested tau.
+  do
+     icell = next_cell
+     x0 = x1
+     y0 = y1
+     z0 = z1
+
+     if (test_exit_grid(icell,x0,y0,z0)) return
+     lcell_not_empty = (icell <= n_cells)
+
+     previous_cell = 0 ! unused except by Voronoi traversal
+     call cross_cell(x0,y0,z0,u,v,w,icell,previous_cell,x1,y1,z1,next_cell,l,l_contrib,l_void_before)
+
+     if (lcell_not_empty) then
+        P = local_line_profile(icell,lsubtract_avg,x0,y0,z0,x1,y1,z1,u,v,w, &
+             l_void_before,l_contrib,ispeed,tab_speed)
+
+        facteur_tau = 1.0_dp
+        if (lonly_top .and. z0 < 0.0_dp) facteur_tau = 0.0_dp
+        if (lonly_bottom .and. z0 > 0.0_dp) facteur_tau = 0.0_dp
+
+        opacity = kappa_mol_o_freq(icell,iTrans) * P * facteur_tau &
+             + kappa_abs_LTE(p_icell,iTrans) * kappa_factor(icell)
+        dtau_mol = l_contrib * opacity
+        tau_previous = tau_mol
+        tau_mol = tau_mol + dtau_mol
+
+        do iv=ispeed(1),ispeed(2)
+           if ((.not.surface_found(iv)) .and. dtau_mol(iv) > 0.0_dp .and. &
+                tau_previous(iv) < target_tau .and. tau_mol(iv) >= target_tau) then
+              fraction = (target_tau-tau_previous(iv)) / dtau_mol(iv)
+              distance_to_surface = l_void_before + fraction*l_contrib
+              x_surface(iv) = x0 + distance_to_surface*u
+              y_surface(iv) = y0 + distance_to_surface*v
+              z_surface(iv) = z0 + distance_to_surface*w
+              surface_found(iv) = .true.
+           endif
+        enddo
+
+        if (all(surface_found)) return
+     endif
+  enddo
+
+end subroutine physical_length_mol_velocity
+
+!********************************************************************
+
 subroutine physical_length_mol_Flux(imol,iTrans,icell_in,x,y,z,u,v,w, ispeed, tab_speed,Flux_threshold,flag_sortie)
   ! Computes position where a given optical depth is reached
   ! This is simplified version of integ_ray_mol (also inspired by physical_length)

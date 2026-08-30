@@ -1,5 +1,6 @@
 module mol_transfer
 
+  use, intrinsic :: ieee_arithmetic, only : ieee_value, ieee_quiet_nan
   use parameters
   use naleat
   use utils
@@ -116,12 +117,14 @@ subroutine mol_line_transfer()
            do iaz=1,RT_n_az
               call emission_line_map(imol,ibin,iaz)
               if (ltau_surface) call emission_line_tau_surface_map(imol,tau_surface, ibin,iaz)
+              if (ltau_surface) call emission_line_tau_surface_velocity_map(imol,tau_surface,ibin,iaz)
               if (lflux_fraction_surface) call  emission_line_energy_fraction_surface_map(imol,flux_fraction, ibin,iaz)
            enddo
         enddo
 
         call ecriture_spectre(imol)
         if (ltau_surface .or. lflux_fraction_surface) call write_tau_surface(imol)
+        if (ltau_surface) call write_tau_surface_velocity(imol)
 
      endif ! lline
 
@@ -1209,6 +1212,99 @@ subroutine emission_line_tau_surface_map(imol,tau,ibin,iaz)
   return
 
 end subroutine emission_line_tau_surface_map
+
+!***********************************************************
+
+subroutine emission_line_tau_surface_velocity_map(imol,tau,ibin,iaz)
+  ! Compute the disk-frame Cartesian tau-threshold position at every
+  ! molecular velocity channel. Missing crossings remain IEEE NaN.
+
+  implicit none
+
+  real, intent(in) :: tau
+  integer, intent(in) :: imol, ibin, iaz
+
+  real(kind=dp) :: u, v, w
+  real(kind=dp), dimension(3) :: uvw, x_plan_image, x, y_plan_image, center, dx, dy, Icorner
+  real(kind=dp), dimension(3,nb_proc) :: pixelcenter
+  real(kind=dp), dimension(mol(imol)%n_speed_rt) :: x_surface, y_surface, z_surface
+  logical, dimension(mol(imol)%n_speed_rt) :: surface_found
+  integer, dimension(2) :: ispeed
+  integer :: i, j, iv, id, icell, iTrans
+  real(kind=dp) :: l, taille_pix, x0, y0, z0, u0, v0, w0
+  real :: nan_value
+  logical :: lintersect
+
+  u = tab_u_RT(ibin,iaz)
+  v = tab_v_RT(ibin,iaz)
+  w = tab_w_RT(ibin)
+  uvw = (/u,v,w/)
+
+  x = (/cos(tab_RT_az(iaz)*deg_to_rad),sin(tab_RT_az(iaz)*deg_to_rad),0._dp/)
+  if (abs(ang_disque) > tiny_real) then
+     x_plan_image = rotation_3d(uvw,ang_disque,x)
+  else
+     x_plan_image = x
+  endif
+  y_plan_image = -cross_product(x_plan_image,uvw)
+
+  l = 10.0_dp*Rmax
+  center = (/u*l,v*l,w*l/)
+
+  taille_pix = (map_size/zoom) / real(max(npix_x,npix_y),kind=dp)
+  dx = x_plan_image*taille_pix
+  dy = y_plan_image*taille_pix
+  Icorner = center - (0.5_dp*npix_x*dx + 0.5_dp*npix_y*dy)
+
+  ! As for the current molecular tau surface, only the first requested
+  ! transition is considered.
+  iTrans = mol(imol)%index_trans_ray_tracing(1)
+  ispeed = (/1,mol(imol)%n_speed_rt/)
+
+  nan_value = ieee_value(0.0,ieee_quiet_nan)
+  tau_surface_velocity_map(:,:,:,ibin,iaz,:) = nan_value
+
+  !$omp parallel &
+  !$omp default(none) &
+  !$omp private(i,j,iv,id,icell,x0,y0,z0,u0,v0,w0,lintersect) &
+  !$omp private(pixelcenter,x_surface,y_surface,z_surface,surface_found) &
+  !$omp shared(Icorner,imol,iTrans,dx,dy,u,v,w,ispeed,tab_speed_rt,tau) &
+  !$omp shared(npix_x,npix_y,ibin,iaz,mol,tau_surface_velocity_map,move_to_grid)
+  id = 1
+
+  !$omp do schedule(dynamic,1)
+  do i=1,npix_x
+     !$ id = omp_get_thread_num() + 1
+     do j=1,npix_y
+        pixelcenter(:,id) = Icorner + (i-0.5_dp)*dx + (j-0.5_dp)*dy
+        x0 = pixelcenter(1,id)
+        y0 = pixelcenter(2,id)
+        z0 = pixelcenter(3,id)
+
+        u0 = -u
+        v0 = -v
+        w0 = -w
+        call move_to_grid(id,x0,y0,z0,u0,v0,w0,icell,lintersect)
+
+        if (lintersect) then
+           call physical_length_mol_velocity(imol,iTrans,icell,x0,y0,z0,u0,v0,w0,ispeed,tab_speed_rt, &
+                tau,x_surface,y_surface,z_surface,surface_found)
+           do iv=1,mol(imol)%n_speed_rt
+              if (surface_found(iv)) then
+                 tau_surface_velocity_map(i,j,iv,ibin,iaz,1) = real(x_surface(iv))
+                 tau_surface_velocity_map(i,j,iv,ibin,iaz,2) = real(y_surface(iv))
+                 tau_surface_velocity_map(i,j,iv,ibin,iaz,3) = real(z_surface(iv))
+              endif
+           enddo
+        endif
+     enddo
+  enddo
+  !$omp end do
+  !$omp end parallel
+
+  return
+
+end subroutine emission_line_tau_surface_velocity_map
 
 !***********************************************************
 

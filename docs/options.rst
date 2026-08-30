@@ -211,6 +211,12 @@ specified wavelength and stops
 4 directions are considered. In order: towards the star, +z, -z and +x.
 Results are stored in ``optical_depth_map.fits.gz``
 
+``-tau_surface <tau>``: generates observer-facing optical-depth threshold
+surfaces. Molecular-line calculations write both the existing surface and a
+velocity-resolved Cartesian surface. See :ref:`tau-surface-output` for the
+file names and data conventions. ``-tau=1_surface`` is equivalent to
+``-tau_surface 1``.
+
 ``-average_grain_size``: computes average grain size in each cell,
 weighted by their geometrical cross-section;
 Results are stored in ``average_grain_size.fits.gz``

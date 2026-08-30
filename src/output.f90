@@ -39,6 +39,9 @@ module output
   ! Line transfer
   real, dimension(:,:,:,:,:,:), allocatable :: spectrum ! speed,trans,thetai,phi,x,y
   real, dimension(:,:,:,:,:), allocatable :: continu ! trans,thetai,phi,x,y
+  ! Observer-facing tau-threshold position for every molecular velocity channel:
+  ! x, y, velocity, inclination, azimuth, Cartesian coordinate (x,y,z).
+  real, dimension(:,:,:,:,:,:), allocatable :: tau_surface_velocity_map
   real(kind=dp), allocatable, dimension(:,:,:,:) :: Flux_total !total flux  when line transfer ("high resolution SED")
 
 
@@ -190,6 +193,12 @@ subroutine allocate_mol_maps(imol)
   continu=0.0
   stars_map=0.0
 
+  if (ltau_surface) then
+     allocate(tau_surface_velocity_map(npix_x,npix_y,n_speed_rt,RT_n_incl,RT_n_az,3), stat=alloc_status)
+     if (alloc_status > 0) call error('Allocation error tau_surface_velocity_map')
+     tau_surface_velocity_map = 0.0
+  endif
+
   return
 
 end subroutine allocate_mol_maps
@@ -260,6 +269,7 @@ end subroutine deallocate_atom_maps
 subroutine deallocate_mol_maps()
 
   deallocate(spectrum,continu)
+  if (allocated(tau_surface_velocity_map)) deallocate(tau_surface_velocity_map)
   return
 
 end subroutine deallocate_mol_maps
@@ -1160,6 +1170,93 @@ subroutine write_tau_surface(imol)
   return
 
 end subroutine write_tau_surface
+
+!**********************************************************************
+
+subroutine write_tau_surface_velocity(imol)
+  ! Write observer-facing tau-threshold positions for every velocity.
+
+  implicit none
+
+  integer, intent(in) :: imol
+
+  integer :: status, unit, blocksize, bitpix, naxis
+  integer, dimension(6) :: naxes
+  integer :: group, fpixel, nelements, iTrans
+  character(len=512) :: filename
+  logical :: simple, extend
+  real :: pixel_scale_x, pixel_scale_y
+
+  filename = trim(data_dir2(imol))//"/tau="//trim(stau_surface)//"_surface_velocity.fits.gz"
+  write(*,*) "Writing "//trim(filename)
+
+  status = 0
+  call ftgiou(unit,status)
+
+  blocksize = 1
+  call ftinit(unit,trim(filename),blocksize,status)
+
+  simple = .true.
+  extend = .true.
+  group = 1
+  fpixel = 1
+  bitpix = -32
+
+  naxis = 6
+  naxes(1) = npix_x
+  naxes(2) = npix_y
+  naxes(3) = mol(imol)%n_speed_rt
+  naxes(4) = RT_n_incl
+  naxes(5) = RT_n_az
+  naxes(6) = 3
+  nelements = product(naxes)
+
+  call ftphpr(unit,simple,bitpix,naxis,naxes,0,1,extend,status)
+
+  ! Sky coordinates use the same convention as the molecular line cube.
+  call ftpkys(unit,'CTYPE1',"RA---TAN",' ',status)
+  call ftpkye(unit,'CRVAL1',0.,-7,'RAD',status)
+  call ftpkyj(unit,'CRPIX1',npix_x/2+1,'',status)
+  pixel_scale_x = -map_size / (npix_x * distance * zoom) * arcsec_to_deg
+  call ftpkye(unit,'CDELT1',pixel_scale_x,-7,'pixel scale x [deg]',status)
+  call ftpkys(unit,'CUNIT1',"deg",'',status)
+
+  call ftpkys(unit,'CTYPE2',"DEC--TAN",' ',status)
+  call ftpkye(unit,'CRVAL2',0.,-7,'DEC',status)
+  call ftpkyj(unit,'CRPIX2',npix_y/2+1,'',status)
+  pixel_scale_y = map_size / (npix_y * distance * zoom) * arcsec_to_deg
+  call ftpkye(unit,'CDELT2',pixel_scale_y,-7,'pixel scale y [deg]',status)
+  call ftpkys(unit,'CUNIT2',"deg",'',status)
+
+  call ftpkys(unit,'CTYPE3',"VELO-LSR",'[km/s]',status)
+  call ftpkye(unit,'CRVAL3',real(mol(imol)%vmin_center_rt * m_to_km + v_syst),-7,'',status)
+  call ftpkyj(unit,'CRPIX3',1,'',status)
+  call ftpkye(unit,'CDELT3',real((mol(imol)%vmax_center_rt-mol(imol)%vmin_center_rt) &
+       /(mol(imol)%n_speed_rt-1) * m_to_km),-7,'delta_V [km/s]',status)
+  call ftpkys(unit,'CUNIT3',"km/s",'',status)
+
+  iTrans = mol(imol)%index_trans_ray_tracing(1)
+  call ftpkyd(unit,'RESTFREQ',Transfreq(iTrans),-7,'line rest frequency [Hz]',status)
+  call ftpkyj(unit,'TRANS',iTrans,'first requested molecular transition',status)
+  call ftpkys(unit,'MOLECULE',trim(mol(imol)%name),' ',status)
+  call ftpkye(unit,'TAUVAL',tau_surface,-7,'optical-depth threshold',status)
+  call ftpkys(unit,'BUNIT',"AU",'disk-frame Cartesian positions',status)
+  call ftpkys(unit,'BTYPE',"Tau surface position",' ',status)
+  call ftpkys(unit,'MISSVAL',"NaN",'ray does not reach TAUVAL',status)
+  call ftpkys(unit,'COORD_1',"x",'disk-frame Cartesian coordinate',status)
+  call ftpkys(unit,'COORD_2',"y",'disk-frame Cartesian coordinate',status)
+  call ftpkys(unit,'COORD_3',"z",'disk-frame Cartesian coordinate',status)
+
+  call ftppre(unit,group,fpixel,nelements,tau_surface_velocity_map,status)
+
+  call ftclos(unit,status)
+  call ftfiou(unit,status)
+
+  if (status > 0) call print_error(status)
+
+  return
+
+end subroutine write_tau_surface_velocity
 
 !**********************************************************************
 

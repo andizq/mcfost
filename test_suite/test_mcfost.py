@@ -78,6 +78,8 @@ def test_Temperature(model_name):
             opt=" -phantom test_data/"+model_name+"/"+model_name+" -not_random_Voronoi"
         else:
             opt=""
+        if model_name == "ref3.0":
+            opt += " -tau_surface 0.667"
         mcfost(filename,opt="-mol -root_dir "+model_name+opt)
 
     # Read the results
@@ -140,6 +142,57 @@ def test_mol_map(model_name):
     print("Mean mol map difference   ", (abs(image-image_ref)/(image_ref+1e-30)).mean())
 
     assert MC_similar(image_ref,image,threshold=0.1)
+
+
+def test_mol_tau_surface_velocity():
+    model_name = "ref3.0"
+    data_dir = os.path.join(model_name, "data_CO")
+    surface_path = os.path.join(data_dir, "tau=0.667_surface.fits.gz")
+    velocity_path = os.path.join(data_dir, "tau=0.667_surface_velocity.fits.gz")
+    line_path = os.path.join(data_dir, "lines.fits.gz")
+
+    if not compute_models and not os.path.isfile(velocity_path):
+        pytest.skip("No velocity-resolved tau surface found")
+
+    surface = fits.getdata(surface_path)
+    velocity_surface, velocity_header = fits.getdata(velocity_path, header=True)
+    line_header = fits.getheader(line_path)
+
+    assert velocity_surface.shape[0] == 3
+    assert velocity_surface.shape[1:3] == surface.shape[1:3]
+    assert velocity_surface.shape[-2:] == surface.shape[-2:]
+    assert velocity_surface.shape[-3] == line_header["NAXIS3"]
+
+    for key in ("CTYPE1", "CTYPE2", "CTYPE3", "CUNIT3", "CRVAL3", "CRPIX3", "CDELT3"):
+        assert velocity_header[key] == line_header[key]
+    assert velocity_header["BUNIT"] == "AU"
+    assert velocity_header["TAUVAL"] == pytest.approx(0.667)
+    assert [velocity_header[f"COORD_{i}"] for i in range(1, 4)] == ["x", "y", "z"]
+
+    finite = np.isfinite(velocity_surface)
+    assert finite.any()
+    assert (~finite).any()
+    assert np.array_equal(finite[0], finite[1])
+    assert np.array_equal(finite[1], finite[2])
+
+    # The legacy surface should coincide with a velocity-resolved crossing for
+    # nearly every valid pixel. A small tolerance allows existing threshold
+    # branch sensitivity at cell boundaries.
+    n_valid = 0
+    n_matched = 0
+    for iaz in range(surface.shape[1]):
+        for iinc in range(surface.shape[2]):
+            legacy = surface[:, iaz, iinc, :, :]
+            cube = velocity_surface[:, iaz, iinc, :, :, :]
+            valid_legacy = np.any(legacy != 0.0, axis=0)
+            distance = np.sqrt(np.sum((cube-legacy[:, None, :, :])**2, axis=0))
+            distance[~np.isfinite(distance)] = np.inf
+            closest = np.min(distance, axis=0)
+            n_valid += np.count_nonzero(valid_legacy)
+            n_matched += np.count_nonzero(valid_legacy & (closest < 1.0e-4))
+
+    if n_valid > 0:
+        assert n_matched / n_valid > 0.99
 
 
 @pytest.mark.parametrize("model_name", model_list)
