@@ -125,6 +125,7 @@ subroutine mol_line_transfer()
         call ecriture_spectre(imol)
         if (ltau_surface .or. lflux_fraction_surface) call write_tau_surface(imol)
         if (ltau_surface) call write_tau_surface_velocity(imol)
+        if (lemission_height) call write_emission_height(imol)
 
      endif ! lline
 
@@ -530,6 +531,21 @@ subroutine emission_line_map(imol,ibin,iaz)
      allocate(I0(n_speed_rt,nTrans_raytracing,1,nb_proc),I0c(nTrans_raytracing,1,nb_proc))
      allocate(tab_speed_rt(n_speed_rt))
 
+     if (lemission_height) then
+        allocate(I0_emission(n_speed_rt,nTrans_raytracing,1,nb_proc), &
+             I0_x_emission(n_speed_rt,nTrans_raytracing,1,nb_proc), &
+             I0_y_emission(n_speed_rt,nTrans_raytracing,1,nb_proc), &
+             I0_z_emission(n_speed_rt,nTrans_raytracing,1,nb_proc), &
+             I0_z2_emission(n_speed_rt,nTrans_raytracing,1,nb_proc), &
+             I0_tau_emission(n_speed_rt,nTrans_raytracing,1,nb_proc))
+        I0_emission = 0.0_dp
+        I0_x_emission = 0.0_dp
+        I0_y_emission = 0.0_dp
+        I0_z_emission = 0.0_dp
+        I0_z2_emission = 0.0_dp
+        I0_tau_emission = 0.0_dp
+     endif
+
      ! line centre
      tab_speed_rt(1:n_speed_center_rt) = span(vmin_center_rt,vmax_center_rt,n_speed_center_rt)
      !! line wings
@@ -640,7 +656,7 @@ subroutine emission_line_map(imol,ibin,iaz)
      dx(:) = x_plan_image * taille_pix
      dy(:) = y_plan_image * taille_pix
 
-     if (l_sym_ima_mol) then
+     if (l_sym_ima_mol .and. .not.lemission_height) then
         npix_x_max = npix_x/2 + modulo(npix_x,2)
      else
         npix_x_max = npix_x
@@ -708,6 +724,10 @@ subroutine intensite_pixel_mol(id,imol,ibin,iaz,n_iter_min,n_iter_max,ipix,jpix,
   real(kind=dp), intent(in) :: pixelsize,u,v,w
   real(kind=dp), dimension(:,:), allocatable :: IP, IP_old
   real(kind=dp), dimension(:), allocatable :: IPc
+  real(kind=dp), dimension(:,:), allocatable :: IP_emission
+  real(kind=dp), dimension(:,:), allocatable :: IP_x_emission, IP_y_emission
+  real(kind=dp), dimension(:,:), allocatable :: IP_z_emission, IP_z2_emission
+  real(kind=dp), dimension(:,:), allocatable :: IP_tau_emission
 
   integer, parameter :: maxSubPixels = 32
 
@@ -716,7 +736,9 @@ subroutine intensite_pixel_mol(id,imol,ibin,iaz,n_iter_min,n_iter_max,ipix,jpix,
   real :: npix2, diff
 
   real, parameter :: precision = 1.e-2
-  integer :: i, j, subpixels, iray, ri, zj, phik, icell, iTrans, iter, n_speed_rt, nTrans_raytracing
+  integer :: i, j, iv, subpixels, iray, ri, zj, phik, icell, iTrans, iter, n_speed_rt, nTrans_raytracing
+
+  real(kind=dp) :: denominator, x_eff, y_eff, z_eff, z_variance
 
   logical :: lintersect, labs
 
@@ -726,6 +748,15 @@ subroutine intensite_pixel_mol(id,imol,ibin,iaz,n_iter_min,n_iter_max,ipix,jpix,
   nTrans_raytracing = mol(imol)%nTrans_raytracing
 
   allocate(IP(n_speed_rt,nTrans_raytracing), IP_old(n_speed_rt,nTrans_raytracing), IPc(nTrans_raytracing))
+
+  if (lemission_height) then
+     allocate(IP_emission(n_speed_rt,nTrans_raytracing), &
+          IP_x_emission(n_speed_rt,nTrans_raytracing), &
+          IP_y_emission(n_speed_rt,nTrans_raytracing), &
+          IP_z_emission(n_speed_rt,nTrans_raytracing), &
+          IP_z2_emission(n_speed_rt,nTrans_raytracing), &
+          IP_tau_emission(n_speed_rt,nTrans_raytracing))
+  endif
 
   ispeed(1) = 1 ; ispeed(2) = n_speed_rt
 
@@ -737,6 +768,14 @@ subroutine intensite_pixel_mol(id,imol,ibin,iaz,n_iter_min,n_iter_max,ipix,jpix,
 
   IP = 0.0_dp
   IPc = 0.0_dp
+  if (lemission_height) then
+     IP_emission = 0.0_dp
+     IP_x_emission = 0.0_dp
+     IP_y_emission = 0.0_dp
+     IP_z_emission = 0.0_dp
+     IP_z2_emission = 0.0_dp
+     IP_tau_emission = 0.0_dp
+  endif
 
   ! the number of subpixels in x is 2^(iter-1)
   subpixels = 1
@@ -747,6 +786,14 @@ subroutine intensite_pixel_mol(id,imol,ibin,iaz,n_iter_min,n_iter_max,ipix,jpix,
      IP_old = IP
      IP = 0.0_dp
      IPc = 0.0_dp
+     if (lemission_height) then
+        IP_emission = 0.0_dp
+        IP_x_emission = 0.0_dp
+        IP_y_emission = 0.0_dp
+        IP_z_emission = 0.0_dp
+        IP_z2_emission = 0.0_dp
+        IP_tau_emission = 0.0_dp
+     endif
 
      ! Vectors defining the sub-pixels
      sdx(:) = dx(:) / real(subpixels,kind=dp)
@@ -775,6 +822,14 @@ subroutine intensite_pixel_mol(id,imol,ibin,iaz,n_iter_min,n_iter_max,ipix,jpix,
               ! Flux received in the pixel
               IP(:,:) = IP(:,:) +  I0(:,:,iray,id)
               IPc(:) = IPc(:) +  I0c(:,iray,id)
+              if (lemission_height) then
+                 IP_emission(:,:) = IP_emission(:,:) + I0_emission(:,:,iray,id)
+                 IP_x_emission(:,:) = IP_x_emission(:,:) + I0_x_emission(:,:,iray,id)
+                 IP_y_emission(:,:) = IP_y_emission(:,:) + I0_y_emission(:,:,iray,id)
+                 IP_z_emission(:,:) = IP_z_emission(:,:) + I0_z_emission(:,:,iray,id)
+                 IP_z2_emission(:,:) = IP_z2_emission(:,:) + I0_z2_emission(:,:,iray,id)
+                 IP_tau_emission(:,:) = IP_tau_emission(:,:) + I0_tau_emission(:,:,iray,id)
+              endif
            else
               ! Only the CMB remains
               ! TODO : not sure if I want the CMB outside the Disk, ...
@@ -785,6 +840,14 @@ subroutine intensite_pixel_mol(id,imol,ibin,iaz,n_iter_min,n_iter_max,ipix,jpix,
 
      IP = IP / npix2
      IPc = IPc / npix2
+     if (lemission_height) then
+        IP_emission = IP_emission / npix2
+        IP_x_emission = IP_x_emission / npix2
+        IP_y_emission = IP_y_emission / npix2
+        IP_z_emission = IP_z_emission / npix2
+        IP_z2_emission = IP_z2_emission / npix2
+        IP_tau_emission = IP_tau_emission / npix2
+     endif
 
      if (iter < n_iter_min) then
         ! Iterate by default
@@ -843,6 +906,24 @@ subroutine intensite_pixel_mol(id,imol,ibin,iaz,n_iter_min,n_iter_max,ipix,jpix,
   else
      spectrum(ipix,jpix,:,:,ibin,iaz) = IP(:,:)
      continu(ipix,jpix,:,ibin,iaz) = IPc(:)
+
+     if (lemission_height) then
+        do iv=1,n_speed_rt
+           denominator = IP_emission(iv,1)
+           if (denominator > tiny(denominator)) then
+              x_eff = IP_x_emission(iv,1) / denominator
+              y_eff = IP_y_emission(iv,1) / denominator
+              z_eff = IP_z_emission(iv,1) / denominator
+              z_variance = max(IP_z2_emission(iv,1) / denominator-z_eff*z_eff,0.0_dp)
+              emission_height_map(ipix,jpix,iv,ibin,iaz,1) = real(x_eff)
+              emission_height_map(ipix,jpix,iv,ibin,iaz,2) = real(y_eff)
+              emission_height_map(ipix,jpix,iv,ibin,iaz,3) = real(z_eff)
+              emission_height_map(ipix,jpix,iv,ibin,iaz,4) = real(sqrt(z_variance))
+              emission_height_map(ipix,jpix,iv,ibin,iaz,5) = &
+                   real(IP_tau_emission(iv,1) / denominator)
+           endif
+        enddo
+     endif
   endif
 
   return

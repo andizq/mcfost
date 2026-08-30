@@ -238,6 +238,11 @@ Results are stored in ``average_grain_size.fits.gz``
 Options related to molecular emission
 -------------------------------------
 
+``-emission_height``: accumulates molecular-line contribution-function
+moments during formal ray tracing and writes a velocity-resolved effective
+emission-position product. See :ref:`emission-height-output` for its definition
+and FITS layout.
+
 ``-freeze-out <T>``: freeze-out molecules (abundance = 0) in regions below this temperature
 
 ``-freeze-out_depletion <relative depletion>``: between 0 and 1, depletion factor in the freeze-out region (default: 0)

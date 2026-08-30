@@ -863,6 +863,9 @@ subroutine dealloc_emission_mol()
   if (ldouble_RT) deallocate(kappa_mol_o_freq2, emissivite_mol_o_freq2, tab_nLevel2, Jmol2)
 
   deallocate(I0, I0c, tab_speed_rt) ! need to deallocate tab_speed_rt for multiple rays
+  if (allocated(I0_emission)) then
+     deallocate(I0_emission,I0_x_emission,I0_y_emission,I0_z_emission,I0_z2_emission,I0_tau_emission)
+  endif
   if (lorigine) deallocate(origine_mol)
 
   return

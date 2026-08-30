@@ -175,6 +175,7 @@ subroutine set_default_variables()
   lphase_function_file = .false.
   ltau_surface=.false.
   lflux_fraction_surface=.false.
+  lemission_height=.false.
   lcasa=.false.
   lJy = .false.
   lplanet_az = .false.
@@ -1290,6 +1291,9 @@ subroutine initialisation_mcfost()
         call get_command_argument(i_arg,stau_surface)
         read(stau_surface,*) tau_surface
         i_arg = i_arg + 1
+     case("-emission_height")
+        i_arg = i_arg + 1
+        lemission_height=.true.
      case("-flux_fraction_surface")
         i_arg = i_arg + 1
         lflux_fraction_surface=.true.
@@ -2032,6 +2036,7 @@ subroutine display_help()
   write(*,*) "        : -tau=1_surface : creates maps of the tau=1 surface"
   write(*,*) "        : -tau_surface <tau> : creates maps of the tau=<tau> surface"
   write(*,*) "          molecular-line runs also output velocity-resolved x,y,z crossings"
+  write(*,*) "        : -emission_height : contribution-weighted molecular emission height"
   write(*,*) "        : -optical_depth_to_cell : computes integrated optical depth to the center of each cell"
   write(*,*) "           or -tau_to_cell         along radial and vertical directions and stops;"
   write(*,*) "                                   results stored in optical_depth_to_cell.fits.gz"

@@ -1,5 +1,7 @@
 module output
 
+  use, intrinsic :: ieee_arithmetic, only : ieee_value, ieee_quiet_nan
+
   use parameters
   use grains
   use temperature
@@ -42,6 +44,9 @@ module output
   ! Observer-facing tau-threshold position for every molecular velocity channel:
   ! x, y, velocity, inclination, azimuth, Cartesian coordinate (x,y,z).
   real, dimension(:,:,:,:,:,:), allocatable :: tau_surface_velocity_map
+  ! x, y, velocity, inclination, azimuth, statistic. Statistics are
+  ! x_eff, y_eff, z_eff, sigma_z, and tau_eff.
+  real, dimension(:,:,:,:,:,:), allocatable :: emission_height_map
   real(kind=dp), allocatable, dimension(:,:,:,:) :: Flux_total !total flux  when line transfer ("high resolution SED")
 
 
@@ -199,6 +204,13 @@ subroutine allocate_mol_maps(imol)
      tau_surface_velocity_map = 0.0
   endif
 
+  if (lemission_height) then
+     if (npix_x_save <= 1) call error('-emission_height requires a resolved molecular map')
+     allocate(emission_height_map(npix_x,npix_y,n_speed_rt,RT_n_incl,RT_n_az,5), stat=alloc_status)
+     if (alloc_status > 0) call error('Allocation error emission_height_map')
+     emission_height_map = ieee_value(0.0,ieee_quiet_nan)
+  endif
+
   return
 
 end subroutine allocate_mol_maps
@@ -270,6 +282,7 @@ subroutine deallocate_mol_maps()
 
   deallocate(spectrum,continu)
   if (allocated(tau_surface_velocity_map)) deallocate(tau_surface_velocity_map)
+  if (allocated(emission_height_map)) deallocate(emission_height_map)
   return
 
 end subroutine deallocate_mol_maps
@@ -1257,6 +1270,125 @@ subroutine write_tau_surface_velocity(imol)
   return
 
 end subroutine write_tau_surface_velocity
+
+!**********************************************************************
+
+subroutine write_emission_height(imol)
+  ! Write molecular-line contribution-weighted positions for every velocity.
+
+  implicit none
+
+  integer, intent(in) :: imol
+
+  integer :: status, unit, blocksize, bitpix, naxis
+  integer, dimension(5) :: naxes
+  integer :: group, fpixel, nelements, iTrans, ihdu, istat
+  integer, dimension(5), parameter :: stat_index = (/3,1,2,4,5/)
+  character(len=8), dimension(5), parameter :: extname = &
+       (/'ZEFF    ','XEFF    ','YEFF    ','SIGMAZ  ','TAUEFF  '/)
+  character(len=48), dimension(5), parameter :: btype = &
+       [character(len=48) :: &
+         'Contribution-weighted disk-frame z coordinate', &
+         'Contribution-weighted disk-frame x coordinate', &
+         'Contribution-weighted disk-frame y coordinate', &
+         'Contribution-weighted vertical dispersion', &
+         'Contribution-weighted foreground optical depth']
+  character(len=2), dimension(5), parameter :: bunit = &
+       (/'AU','AU','AU','AU','1 '/)
+  character(len=512) :: filename
+  logical :: simple, extend
+  real :: pixel_scale_x, pixel_scale_y
+
+  filename = trim(data_dir2(imol))//'/emission_height_velocity.fits.gz'
+  write(*,*) "Writing "//trim(filename)
+
+  status = 0
+  call ftgiou(unit,status)
+
+  blocksize = 1
+  call ftinit(unit,trim(filename),blocksize,status)
+
+  simple = .true.
+  extend = .true.
+  group = 1
+  fpixel = 1
+  bitpix = -32
+
+  if (lcasa) then
+     naxis = 3
+  else
+     naxis = 5
+  endif
+  naxes = 1
+  naxes(1) = npix_x
+  naxes(2) = npix_y
+  naxes(3) = mol(imol)%n_speed_rt
+  if (.not.lcasa) then
+     naxes(4) = RT_n_incl
+     naxes(5) = RT_n_az
+  endif
+  nelements = product(naxes(1:naxis))
+
+  iTrans = mol(imol)%index_trans_ray_tracing(1)
+  pixel_scale_x = -map_size / (npix_x * distance * zoom) * arcsec_to_deg
+  pixel_scale_y = map_size / (npix_y * distance * zoom) * arcsec_to_deg
+
+  do ihdu=1,5
+     if (ihdu > 1) call ftcrhd(unit,status)
+     call ftphpr(unit,simple,bitpix,naxis,naxes,0,1,extend,status)
+
+     call ftpkys(unit,'EXTNAME',trim(extname(ihdu)),'emission-height statistic',status)
+     call ftpkys(unit,'BUNIT',trim(bunit(ihdu)),'',status)
+     call ftpkys(unit,'BTYPE',trim(btype(ihdu)),'',status)
+
+     call ftpkys(unit,'CTYPE1',"RA---TAN",' ',status)
+     call ftpkye(unit,'CRVAL1',0.,-7,'RAD',status)
+     call ftpkyj(unit,'CRPIX1',npix_x/2+1,'',status)
+     call ftpkye(unit,'CDELT1',pixel_scale_x,-7,'pixel scale x [deg]',status)
+     call ftpkys(unit,'CUNIT1',"deg",'',status)
+
+     call ftpkys(unit,'CTYPE2',"DEC--TAN",' ',status)
+     call ftpkye(unit,'CRVAL2',0.,-7,'DEC',status)
+     call ftpkyj(unit,'CRPIX2',npix_y/2+1,'',status)
+     call ftpkye(unit,'CDELT2',pixel_scale_y,-7,'pixel scale y [deg]',status)
+     call ftpkys(unit,'CUNIT2',"deg",'',status)
+
+     call ftpkys(unit,'CTYPE3',"VELO-LSR",'[km/s]',status)
+     call ftpkye(unit,'CRVAL3',real(mol(imol)%vmin_center_rt*m_to_km+v_syst),-7,'',status)
+     call ftpkyj(unit,'CRPIX3',1,'',status)
+     call ftpkye(unit,'CDELT3',real((mol(imol)%vmax_center_rt-mol(imol)%vmin_center_rt) &
+          /(mol(imol)%n_speed_rt-1)*m_to_km),-7,'delta_V [km/s]',status)
+     call ftpkys(unit,'CUNIT3',"km/s",'',status)
+
+     if (.not.lcasa) then
+        call ftpkys(unit,'AXIS4',"inclination index",' ',status)
+        call ftpkys(unit,'AXIS5',"azimuth index",' ',status)
+     endif
+
+     call ftpkyd(unit,'RESTFREQ',Transfreq(iTrans),-7,'line rest frequency [Hz]',status)
+     call ftpkyj(unit,'TRANS',iTrans,'first requested molecular transition',status)
+     call ftpkys(unit,'MOLECULE',trim(mol(imol)%name),' ',status)
+     call ftpkys(unit,'MISSVAL',"NaN",'no positive molecular-line contribution',status)
+     call ftpkys(unit,'WEIGHT',"emergent molecular-line dI",'contribution weight',status)
+     call ftpkys(unit,'ATTEN',"line+dust opacity",'foreground attenuation',status)
+     call ftpkys(unit,'LOSDIR',"observer to disc",'ray integration order',status)
+
+     istat = stat_index(ihdu)
+     if (lcasa) then
+        call ftppre(unit,group,fpixel,nelements,emission_height_map(:,:,:,1,1,istat),status)
+     else
+        call ftppre(unit,group,fpixel,nelements,emission_height_map(:,:,:,:,:,istat),status)
+     endif
+  enddo
+
+  call ftclos(unit,status)
+  call ftfiou(unit,status)
+
+  if (status > 0) call print_error(status)
+
+  return
+
+end subroutine write_emission_height
 
 !**********************************************************************
 

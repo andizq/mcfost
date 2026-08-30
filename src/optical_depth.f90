@@ -442,10 +442,13 @@ subroutine integ_ray_mol(id,imol,icell_in,x,y,z,u,v,w,iray,labs, ispeed,tab_spee
 
   real(kind=dp) :: x0, y0, z0, x1, y1, z1, l, l_contrib, l_void_before
   real(kind=dp), dimension(ispeed(1):ispeed(2)) :: P, dtau, dtau2, Snu, opacity
+  real(kind=dp), dimension(ispeed(1):ispeed(2)) :: line_emissivity, dI_line
   real(kind=dp), dimension(ispeed(1):ispeed(2),nTrans) :: tau, tau2
   real(kind=dp), dimension(nTrans) :: tau_c
   real(kind=dp) :: dtau_c, Snu_c, kappa_cont
-  integer :: i, iTrans, n_cell, next_cell, previous_cell, icell_star, i_star
+  real(kind=dp) :: x_emit, y_emit, z_emit, x_mean, y_mean, z_mean
+  real(kind=dp) :: mean_s, mean_s2, f_mean, f_mean2, expm1_dtau, tau_mean
+  integer :: i, iv, iTrans, n_cell, next_cell, previous_cell, icell_star, i_star
   integer, target :: icell
 
   real :: facteur_tau
@@ -461,6 +464,15 @@ subroutine integ_ray_mol(id,imol,icell_in,x,y,z,u,v,w,iray,labs, ispeed,tab_spee
 
   tau(:,:) = 0.0_dp
   I0(:,:,iray,id) = 0.0_dp
+
+  if (lemission_height.and.(.not.labs)) then
+     I0_emission(:,:,iray,id) = 0.0_dp
+     I0_x_emission(:,:,iray,id) = 0.0_dp
+     I0_y_emission(:,:,iray,id) = 0.0_dp
+     I0_z_emission(:,:,iray,id) = 0.0_dp
+     I0_z2_emission(:,:,iray,id) = 0.0_dp
+     I0_tau_emission(:,:,iray,id) = 0.0_dp
+  endif
 
   tau_c(:) = 0.0_dp
   I0c(:,iray,id) = 0.0_dp
@@ -539,6 +551,54 @@ subroutine integ_ray_mol(id,imol,icell_in,x,y,z,u,v,w,iray,labs, ispeed,tab_spee
                 exp(-tau(:,i)) * (1.0_dp - exp(-dtau(:))) * Snu(:)
            I0c(i,iray,id) = I0c(i,iray,id) + &
                 exp(-tau_c(i)) * (1.0_dp - exp(-dtau_c)) * Snu_c
+
+           if (lemission_height.and.(.not.labs)) then
+              ! Molecular-line emission only, attenuated by the total
+              ! molecular-line plus dust opacity between the cell and observer.
+              line_emissivity(:) = emissivite_mol_o_freq(icell,iTrans) * P(:) * facteur_tau
+              dI_line(:) = exp(-tau(:,i)) * (1.0_dp-exp(-dtau(:))) * &
+                   line_emissivity(:) / (opacity(:)+1.0e-300_dp)
+
+              x_emit = x0 + l_void_before*u
+              y_emit = y0 + l_void_before*v
+              z_emit = z0 + l_void_before*w
+
+              do iv=ispeed(1),ispeed(2)
+                 if ((dtau(iv) > 0.0_dp).and.(dI_line(iv) > 0.0_dp)) then
+                    if (dtau(iv) < 1.0e-4_dp) then
+                       ! Stable optically-thin expansions of the first two
+                       ! moments of exp(-opacity*s) within the cell segment.
+                       f_mean = 0.5_dp-dtau(iv)/12.0_dp+dtau(iv)**3/720.0_dp
+                       f_mean2 = 1.0_dp/3.0_dp-dtau(iv)/12.0_dp &
+                            + dtau(iv)**2/360.0_dp+dtau(iv)**3/720.0_dp
+                    else if (dtau(iv) > 50.0_dp) then
+                       f_mean = 1.0_dp/dtau(iv)
+                       f_mean2 = 2.0_dp/(dtau(iv)*dtau(iv))
+                    else
+                       expm1_dtau = exp(dtau(iv))-1.0_dp
+                       f_mean = 1.0_dp/dtau(iv)-1.0_dp/expm1_dtau
+                       f_mean2 = 2.0_dp/(dtau(iv)*dtau(iv)) &
+                            -(1.0_dp+2.0_dp/dtau(iv))/expm1_dtau
+                    endif
+
+                    mean_s = l_contrib*f_mean
+                    mean_s2 = l_contrib*l_contrib*f_mean2
+                    x_mean = x_emit + u*mean_s
+                    y_mean = y_emit + v*mean_s
+                    z_mean = z_emit + w*mean_s
+                    tau_mean = tau(iv,i) + dtau(iv)*f_mean
+
+                    I0_emission(iv,i,iray,id) = I0_emission(iv,i,iray,id) + dI_line(iv)
+                    I0_x_emission(iv,i,iray,id) = I0_x_emission(iv,i,iray,id) + dI_line(iv)*x_mean
+                    I0_y_emission(iv,i,iray,id) = I0_y_emission(iv,i,iray,id) + dI_line(iv)*y_mean
+                    I0_z_emission(iv,i,iray,id) = I0_z_emission(iv,i,iray,id) + dI_line(iv)*z_mean
+                    I0_z2_emission(iv,i,iray,id) = I0_z2_emission(iv,i,iray,id) + &
+                         dI_line(iv)*(z_emit*z_emit+2.0_dp*z_emit*w*mean_s+w*w*mean_s2)
+                    I0_tau_emission(iv,i,iray,id) = I0_tau_emission(iv,i,iray,id) + &
+                         dI_line(iv)*tau_mean
+                 endif
+              enddo
+           endif
 
            if (lorigine.and.(.not.labs)) then
               origine_mol(:,i,icell,id) = origine_mol(:,i,icell,id) + &

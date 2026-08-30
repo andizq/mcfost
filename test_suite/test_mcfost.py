@@ -79,7 +79,7 @@ def test_Temperature(model_name):
         else:
             opt=""
         if model_name == "ref3.0":
-            opt += " -tau_surface 0.667"
+            opt += " -tau_surface 0.667 -emission_height"
         mcfost(filename,opt="-mol -root_dir "+model_name+opt)
 
     # Read the results
@@ -193,6 +193,44 @@ def test_mol_tau_surface_velocity():
 
     if n_valid > 0:
         assert n_matched / n_valid > 0.99
+
+
+def test_mol_emission_height_velocity():
+    model_name = "ref3.0"
+    data_dir = os.path.join(model_name, "data_CO")
+    height_path = os.path.join(data_dir, "emission_height_velocity.fits.gz")
+    line_path = os.path.join(data_dir, "lines.fits.gz")
+
+    if not compute_models and not os.path.isfile(height_path):
+        pytest.skip("No contribution-weighted emission height found")
+
+    line_header = fits.getheader(line_path)
+    with fits.open(height_path) as hdul:
+        assert [hdu.name for hdu in hdul] == ["ZEFF", "XEFF", "YEFF", "SIGMAZ", "TAUEFF"]
+
+        expected_shape = (
+            line_header["NAXIS6"],
+            line_header["NAXIS5"],
+            line_header["NAXIS3"],
+            line_header["NAXIS2"],
+            line_header["NAXIS1"],
+        )
+        assert all(hdu.data.shape == expected_shape for hdu in hdul)
+
+        for key in ("CTYPE1", "CTYPE2", "CTYPE3", "CUNIT3", "CRVAL3", "CRPIX3", "CDELT3"):
+            assert hdul[0].header[key] == line_header[key]
+
+        assert [hdu.header["BUNIT"] for hdu in hdul] == ["AU", "AU", "AU", "AU", "1"]
+        transition = hdul[0].header["TRANS"]
+        assert transition > 0
+        assert all(hdu.header["TRANS"] == transition for hdu in hdul)
+
+        finite_masks = [np.isfinite(hdu.data) for hdu in hdul]
+        assert finite_masks[0].any()
+        assert (~finite_masks[0]).any()
+        assert all(np.array_equal(finite_masks[0], mask) for mask in finite_masks[1:])
+        assert np.nanmin(hdul["SIGMAZ"].data) >= 0.0
+        assert np.nanmin(hdul["TAUEFF"].data) >= 0.0
 
 
 @pytest.mark.parametrize("model_name", model_list)

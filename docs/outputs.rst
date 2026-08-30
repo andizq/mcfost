@@ -194,6 +194,33 @@ Channels that do not reach the requested optical depth are stored as IEEE NaN
 values; zero remains a valid coordinate. This is a geometric optical-depth
 surface, not a contribution-weighted emission height.
 
+.. _emission-height-output:
+
+Contribution-weighted molecular emission height
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The option ``-emission_height`` accumulates formal-transfer moments of the
+emergent molecular-line contribution in each velocity channel. The ray is
+traversed from the observer-facing boundary into the disk. A cell is weighted
+by the molecular-line intensity it contributes to the observer after
+attenuation by the molecular-line plus dust opacity in front of it. Dust
+emission, the CMB, and direct stellar emission are not included in the weight.
+
+The output ``emission_height_velocity.fits.gz`` contains five image HDUs for
+the first requested molecular transition: ``ZEFF``, ``XEFF``, ``YEFF``,
+``SIGMAZ``, and ``TAUEFF``. The first three are contribution-weighted
+disk-frame coordinates in au, ``SIGMAZ`` is the corresponding vertical
+standard deviation in au, and ``TAUEFF`` is the contribution-weighted total
+foreground optical depth. With ``-casa``, each HDU is a conventional
+``(x, y, velocity)`` FITS cube. Otherwise the inclination and azimuth axes are
+also retained. Pixels without a positive molecular-line contribution are IEEE
+NaN.
+
+This effective position is a moment of the complete contribution function and
+is not tied to a fixed optical-depth threshold. It may lie near a conventional
+tau surface in optically thick channels, but the two quantities are not
+mathematically equivalent.
+
 Tracking origin of packets
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 

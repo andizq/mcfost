@@ -49,6 +49,11 @@ module molecular_emission
   real(kind=dp), dimension(:,:), allocatable :: ds!, gradv !local velocity difference between two cells in a specific direction
   real(kind=dp), dimension(:,:,:,:), allocatable :: I0, I02 ! nSpeed,nTrans,iray,ncpus
   real(kind=dp), dimension(:,:,:), allocatable :: I0c ! Continuum intensity: nTrans,iray,ncpus
+  ! Molecular-emission contribution moments for each formal ray.
+  real(kind=dp), dimension(:,:,:,:), allocatable :: I0_emission
+  real(kind=dp), dimension(:,:,:,:), allocatable :: I0_x_emission, I0_y_emission
+  real(kind=dp), dimension(:,:,:,:), allocatable :: I0_z_emission, I0_z2_emission
+  real(kind=dp), dimension(:,:,:,:), allocatable :: I0_tau_emission
   real(kind=dp), dimension(:,:,:), allocatable :: Doppler_P_x_freq
 
   real(kind=dp), dimension(:,:), allocatable :: Jmol, Jmol2 ! nTrans, n_cpu
